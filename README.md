@@ -24,7 +24,7 @@ Exe build: 19:06:31 Oct  7 2024 (10210)
 ## Install & Run
 
 > [!WARNING]
-> **VAC warning:** fixhop hooks and patches the running game client. **Always launch Counter-Strike with `-insecure`** (`Steam → Counter-Strike → Properties → Launch Options → -insecure`), and remove `fixhop.asi` before joining VAC-secured servers.
+> **VAC safety:** fixhop hooks and patches the running game client and **refuses to start unless Counter-Strike is launched with `-insecure`**. Add `-insecure` to your Steam Launch Options (`Steam → Counter-Strike → Properties → Launch Options`), and remove `fixhop.asi` when you want to play on VAC-secured servers.
 
 Download from the [latest release](https://github.com/speedrun-16/fixhop/releases/latest) or the rolling [nightly build](https://github.com/speedrun-16/fixhop/releases/tag/nightly) (also attached to every GitHub Actions run). Pick **one** route (do not use both at the same time):
 

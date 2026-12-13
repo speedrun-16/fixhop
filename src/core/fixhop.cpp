@@ -1,6 +1,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cwchar>
 
 #include "core/detour.h"
 #include "core/engfuncs.h"
@@ -251,6 +252,59 @@ namespace fixhop
             return true;
         }
 
+        // require -insecure as an exact command-line token so a user who left
+        // fixhop.asi in the game directory cannot accidentally launch into VAC
+        bool has_insecure_arg()
+        {
+            const wchar_t *p = GetCommandLineW();
+            if (!p)
+                return false;
+
+            while (*p)
+            {
+                while (*p == L' ' || *p == L'\t')
+                    ++p;
+                if (!*p)
+                    break;
+
+                const bool quoted = (*p == L'"');
+                if (quoted)
+                    ++p;
+
+                const wchar_t *start = p;
+                while (*p && (quoted ? (*p != L'"') : (*p != L' ' && *p != L'\t')))
+                    ++p;
+
+                const size_t len = (size_t)(p - start);
+                if (quoted && *p == L'"')
+                    ++p;
+
+                if (len == 9 && _wcsnicmp(start, L"-insecure", 9) == 0)
+                    return true;
+            }
+            return false;
+        }
+
+        // runs off the loader lock: logs, tells the user why startup was
+        // blocked, and exits hl.exe before any game code runs with fixhop loaded
+        DWORD WINAPI refuse_without_insecure(LPVOID param)
+        {
+            auto inst = (HINSTANCE)param;
+            log_init(inst);
+            log_line("[fixhop] refused to start: -insecure launch option is missing");
+
+            MessageBoxA(
+                nullptr,
+                "fixhop requires Counter-Strike to be launched with -insecure.\n\n"
+                "Add -insecure to your Steam Launch Options "
+                "(Counter-Strike -> Properties -> Launch Options), "
+                "or remove fixhop.asi to play on VAC-secured servers.",
+                "fixhop",
+                MB_OK | MB_ICONERROR | MB_TOPMOST);
+
+            ExitProcess(1);
+        }
+
         DWORD WINAPI worker(LPVOID param)
         {
             auto inst = (HINSTANCE)param;
@@ -299,11 +353,19 @@ namespace fixhop
             return;
         }
 
-        // miles frees a .asi that registers no codec. the hook has to outlive
-        // that, so pin the module before it can happen
+        // miles frees a .asi that registers no codec. pin the module before it
+        // can happen (needed both for hooks and while refuse_without_insecure
+        // displays its dialog)
         HMODULE self = nullptr;
         GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
                            (LPCSTR)inst, &self);
+
+        if (!has_insecure_arg())
+        {
+            if (HANDLE th = CreateThread(nullptr, 0, refuse_without_insecure, inst, 0, nullptr))
+                CloseHandle(th);
+            return;
+        }
 
         if (HANDLE th = CreateThread(nullptr, 0, worker, inst, 0, nullptr))
             CloseHandle(th);
