@@ -6,6 +6,7 @@
 #include "core/detour.h"
 #include "core/log.h"
 #include "core/module.h"
+#include "fixes/beams/beam_msg.h"
 
 namespace fixhop::beam_pool
 {
@@ -65,6 +66,9 @@ namespace fixhop::beam_pool
             g_clear.restore();
             ((clear_beams_fn)g_clear.target)();
             g_clear.write();
+
+            // map clear: drop any retained visualizer from the prior map
+            beam_msg::on_map_clear();
 
             // the clear zeroed the active list and rebuilt the stock 128, so
             // no node of ours is live: a fresh splice is safe

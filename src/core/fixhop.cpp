@@ -28,6 +28,7 @@ namespace fixhop
     {
         using player_move_fn = void(__cdecl *)(playermove_t *pm, int server);
         using frame_fn = void(__cdecl *)(double time);
+        using draw_tris_fn = void(__cdecl *)();
 
         // defaults until the console cvars are registered, which happens on the first engine frame
         volatile bool g_debug = false;
@@ -45,6 +46,7 @@ namespace fixhop
         HMODULE g_client = nullptr;
         detour g_move;  // client.dll!HUD_PlayerMove, the fixes that need a command
         detour g_frame; // client.dll!HUD_Frame, one shot, runs at the menu too
+        detour g_tris;  // client.dll!HUD_DrawTransparentTriangles, retained visualizer
 
         // the struct offsets are ours, the struct is the engine's, so nothing is touched until the engine has proved them right
         constexpr int layout_required = 10;
@@ -191,6 +193,15 @@ namespace fixhop
                 g_frame.write();
         }
 
+        void __cdecl hooked_draw_triangles()
+        {
+            g_tris.restore();
+            ((draw_tris_fn)g_tris.target)();
+            g_tris.write();
+
+            beam_msg::on_draw_triangles();
+        }
+
         void __cdecl hooked_player_move(playermove_t *pm, int server)
         {
             if (pm && !g_layout_ok)
@@ -234,6 +245,7 @@ namespace fixhop
             // at the main menu. without it they wait for the first map, which
             // looks exactly like the injection having failed
             attach_detour(g_frame, cl, "HUD_Frame", (void *)&hooked_frame);
+            attach_detour(g_tris, cl, "HUD_DrawTransparentTriangles", (void *)&hooked_draw_triangles);
 
             log_line("[fixhop] the fix goes live on the first PM_PlayerMove");
             return true;
@@ -255,6 +267,7 @@ namespace fixhop
                     log_line("[fixhop] client.dll changed (%p -> %p), re-hooking", g_client, cl);
                     g_move = detour{};
                     g_frame = detour{};
+                    g_tris = detour{};
                     g_engfuncs = nullptr;
                     g_cv_version = g_cv_enabled = g_cv_debug = g_cv_sensfix = nullptr;
                     g_cv_beamfix = g_cv_beamcap = nullptr;

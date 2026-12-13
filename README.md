@@ -52,13 +52,20 @@ a `TE_BEAMPOINTS` endpoint past ±4096 wraps by 8192 and draws on the far side
 of the map.
 
 fixhop hooks a custom usermsg (`FixhopBeam`) through the engine's public
-`pfnHookUserMsg` and draws directly through `pEfxAPI->R_BeamPoints` (no engine
-signature scan or code patch required). A fixhop-aware server sends:
+`pfnHookUserMsg`, draws one-shot beams through `pEfxAPI->R_BeamPoints`, and
+renders retained visualizer paths every frame through `pTriAPI` on
+`HUD_DrawTransparentTriangles` (no engine signature scan or code patch
+required). A fixhop-aware server can send:
 
 - **Single beams (`op 0`)** with 24-bit fixed-point coordinates (±1,048,576
   units) when a beam leaves ±4096. In-range beams stay standard `TE_BEAMPOINTS`.
-- **Batched polyline strips (`op 1`)** and **landing markers (`op 2`)** so
-  visualizer paths pack ~4–8× denser per datagram.
+- **Stateless batched strips (`op 1`)** and **landing markers (`op 2`)** for
+  high-density timed beams.
+- **Retained visualizer paths (`op 3..8`)** uploaded once over reliable
+  `MSG_ONE` and rendered locally every frame within the server-chosen radius
+  (e.g. 8192 units ahead and behind) with zero refresh flicker and zero ongoing
+  bandwidth. Retained data clears automatically on `vis_clear`, map change,
+  disconnect, or server switch.
 
 Stock servers never register `FixhopBeam`, so unrelated servers and map beams
 are completely untouched. See [Server admins](#server-admins) for the wire
@@ -168,6 +175,12 @@ point (`q = lroundf(c * 8.0f)`):
 | `0` | Single beam (`28 B`) | `op(u8)`, `start(3×i24)`, `end(3×i24)`, `sprite(u16)`, `life(u8)`, `width(u8)`, `r,g,b(3×u8)`, `brightness(u8)`, `scroll(u8)` |
 | `1` | Polyline strip (`19 + 6·N B`, `N ≤ 28`) | `op(u8)`, `sprite(u16)`, `life(u8)`, `width(u8)`, `r,g,b(3×u8)`, `brightness(u8)`, `N(u8)`, `p0(3×i24)`, `N × delta(3×i16)` |
 | `2` | Landing markers (`9 + 12·N B`, `N ≤ 15`) | `op(u8)`, `flags(u8, bit0=square)`, `sprite(u16)`, `life(u8)`, `width(u8)`, `brightness(u8)`, `extent(u8)`, `N(u8)`, `N × (foot(3×i24), r,g,b(3×u8))` |
+| `3` | Retained `vis_clear` (`1 B`, reliable) | `op(u8)` |
+| `4` | Retained `vis_begin` (`10 B`, reliable) | `op(u8)`, `gen(u8)`, `sprite(u16)`, `flags(u8, bit0=square)`, `path_width(u8)`, `marker_width(u8)`, `extent(u8)`, `brightness(u8)`, `cull_blocks(u8, ×256 u)` |
+| `5` | Retained `vis_strip` (`15 + 6·N B`, `N ≤ 29`, reliable) | `op(u8)`, `gen(u8)`, `r,g,b(3×u8)`, `N(u8)`, `p0(3×i24)`, `N × delta(3×i16)` |
+| `6` | Retained `vis_markers` (`3 + 12·N B`, `N ≤ 15`, reliable) | `op(u8)`, `gen(u8)`, `N(u8)`, `N × (foot(3×i24), r,g,b(3×u8))` |
+| `7` | Retained `vis_end` (`2 B`, reliable) | `op(u8)`, `gen(u8)` |
+| `8` | Retained `vis_style` (`6 B`, reliable) | `op(u8)`, `flags(u8, bit0=square)`, `path_width(u8)`, `marker_width(u8)`, `extent(u8)`, `cull_blocks(u8, ×256 u)` |
 
 Units match `TE_BEAMPOINTS`: `life`, `width`, and `scroll` are tenths (`* 0.1`);
 `r`, `g`, `b`, and `brightness` are `0..255`.
