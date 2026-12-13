@@ -19,31 +19,29 @@
 // (pfnGetLevelName + R_ClearBeams), disconnect, or client.dll reload.
 //
 // wire format ("FixhopBeam", variable length <= 192 B, little-endian):
-//   coordinates use 1/8-unit signed fixed point (q = round(coord * 8)):
-//     i24: 3 bytes, range [-1048576, +1048575.875] units
-//     i16: 2 bytes, delta in 1/8 units ([-4096, +4095.875] per step)
+//   all coordinates are raw IEEE-754 32-bit floats (vec3 = 12 B, sent via WRITE_LONG).
 //
-//   op 0 - single beam (28 B):
-//     [0]=0, start(3xi24), end(3xi24), sprite(u16), life(u8), width(u8),
+//   op 0 - single beam (34 B):
+//     [0]=0, start(vec3), end(vec3), sprite(u16), life(u8), width(u8),
 //     r,g,b(3xu8), brightness(u8), scroll(u8)
-//   op 1 - stateless polyline strip (19 + 6*N B, N 1..28):
+//   op 1 - stateless polyline strip (10 + 12*N B, N 2..15 vertices):
 //     [0]=1, sprite(u16), life(u8), width(u8), r,g,b(3xu8), brightness(u8),
-//     N(u8), p0(3xi24), N x delta(3xi16)
-//   op 2 - stateless landing markers (9 + 12*N B, N 1..15):
+//     N(u8), points[N](vec3 each)
+//   op 2 - stateless landing markers (9 + 15*N B, N 1..12):
 //     [0]=2, flags(u8, bit0=square), sprite(u16), life(u8), width(u8),
-//     brightness(u8), extent(u8), N(u8), N x (foot(3xi24), r,g,b(3xu8))
-//   op 3 - vis_clear (1 B):
+//     brightness(u8), extent(u8), N(u8), N x (foot(vec3), r,g,b(3xu8))
+//   op 3 - vis_clear (1 B, reliable):
 //     [0]=3
-//   op 4 - vis_begin (10 B):
+//   op 4 - vis_begin (10 B, reliable):
 //     [0]=4, gen(u8), sprite(u16), flags(u8, bit0=square), path_width(u8),
 //     marker_width(u8), extent(u8), brightness(u8), cull_blocks(u8, *256 u)
-//   op 5 - vis_strip (15 + 6*N B, N 1..29):
-//     [0]=5, gen(u8), r,g,b(3xu8), N(u8), p0(3xi24), N x delta(3xi16)
-//   op 6 - vis_markers (3 + 12*N B, N 1..15):
-//     [0]=6, gen(u8), N(u8), N x (foot(3xi24), r,g,b(3xu8))
-//   op 7 - vis_end (2 B):
+//   op 5 - vis_strip (6 + 12*N B, N 2..15 vertices, reliable):
+//     [0]=5, gen(u8), r,g,b(3xu8), N(u8), points[N](vec3 each)
+//   op 6 - vis_markers (3 + 15*N B, N 1..12, reliable):
+//     [0]=6, gen(u8), N(u8), N x (foot(vec3), r,g,b(3xu8))
+//   op 7 - vis_end (2 B, reliable):
 //     [0]=7, gen(u8)
-//   op 8 - vis_style (6 B):
+//   op 8 - vis_style (6 B, reliable):
 //     [0]=8, flags(u8, bit0=square), path_width(u8), marker_width(u8),
 //     extent(u8), cull_blocks(u8, *256 u)
 

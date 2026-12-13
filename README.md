@@ -69,9 +69,13 @@ if (onground != -1) {
 
 The stock client checks `sensitivity < 0.2` every ~2 seconds, snaps it to `1`, and then reverts it in a loop. fixhop locates that branch in `client.dll` by signature and skips it.
 
-### Beam flicker past 128 beams
+### Beam pool expansion (`fixhop_beamcap`)
 
-The client engine draws beams from a fixed 128-slot pool and silently drops anything beyond it, causing server-redrawn beams to flicker. fixhop hooks `R_ClearBeams` (which rebuilds the free list on every map clear) and prepends 4096 extra beam slots. Purely client-side.
+GoldSrc allocates a fixed pool of **128** `BEAM` structs (`0x3E00` bytes) inside `hw.dll` and silently drops the 129th live beam. On maps with multiple 3D zone boxes (12 beams each), hook ropes, pings, trails, or server-redrawn visualizers, the live count easily passes 128; whichever beams happen to grab a free slot changes from frame to frame, making everything flicker.
+
+Because the engine has no cvar or API to resize that pool in place, fixhop detours `R_ClearBeams` (the routine that zeroes `gBeams` and rebuilds the singly linked free list `gpFreeBeams` on every map clear) and prepends a zeroed block of **4096 extra beam slots** onto the free head. The engine's beam code cycles through the extra nodes transparently, so the pool grows to 4224 beams on every server with zero server-side changes.
+
+Setting `fixhop_beamcap 0` disables splicing on subsequent map loads (already-spliced nodes stay safely on the current map's free list until the next map clear).
 
 ### Beams past ±4096 & retained visualizer (`FixhopBeam`)
 
@@ -79,7 +83,7 @@ Stock `TE_BEAMPOINTS` coordinates travel as 16-bit signed eighths of a unit (`[-
 
 fixhop hooks a custom `"FixhopBeam"` usermsg through the engine's public `pfnHookUserMsg` (no `hw.dll` signature scan or engine patching):
 
-- **Out-of-range single beams (`op 0`):** 24-bit fixed-point coordinates (±1,048,576 u) drawn via `pEfxAPI->R_BeamPoints`.
+- **Out-of-range single beams (`op 0`):** full 32-bit float coordinates drawn via `pEfxAPI->R_BeamPoints`.
 - **Stateless batched beams (`op 1..2`):** packed polyline strips and landing markers via `pEfxAPI->R_BeamPoints`.
 - **Retained visualizer (`op 3..8`):** uploaded once over reliable `MSG_ONE` and rendered every frame via `HUD_DrawTransparentTriangles` + `pTriAPI` within the server-chosen radius (e.g. 8192 u ahead and behind) with zero refresh flicker and zero ongoing bandwidth. Clears automatically on `vis_clear`, map change, disconnect, or server switch.
 
@@ -126,32 +130,19 @@ static bool in_stock_range(float c) {
     return q >= -32768 && q <= 32767;
 }
 
-// Packs a world coordinate into a signed 24-bit 1/8-unit integer (3 bytes LE).
-static void write_i24(float c) {
-    long q = lroundf(c * 8.0f);
-
-    // Signed 24-bit integers hold [-2^23, 2^23 - 1] = [-8388608, 8388607]
-    // (+-1,048,576 world units). Because only the low 3 bytes go on the wire
-    // and the client sign-extends bit 23 back to int32, any value outside this
-    // range would silently wrap modulo 2^24; clamping saturates it safely instead.
-    if (q < -8388608L) q = -8388608L;
-    if (q >  8388607L) q =  8388607L;
-
-    // Cast to unsigned before shifting so right-shifting negative values is
-    // standard-defined across compilers (no implementation-defined sign shift).
-    unsigned int u = (unsigned int)q;
-    WRITE_BYTE((int)(u & 0xFFu));
-    WRITE_BYTE((int)((u >> 8) & 0xFFu));
-    WRITE_BYTE((int)((u >> 16) & 0xFFu));
+static void write_f32(float f) {
+    int bits;
+    memcpy(&bits, &f, sizeof(bits));
+    WRITE_LONG(bits);
 }
 
 static void send_fixhop_beam(edict_t *e, const float a[3], const float b[3],
                              int sprite, int r, int g, int bl,
                              int life, int width, int bright, int scroll) {
     MESSAGE_BEGIN(MSG_ONE_UNRELIABLE, g_fixhop_beam_msg, NULL, e);
-    WRITE_BYTE(0); // op 0: single beam (28 B)
-    write_i24(a[0]); write_i24(a[1]); write_i24(a[2]);
-    write_i24(b[0]); write_i24(b[1]); write_i24(b[2]);
+    WRITE_BYTE(0); // op 0: single beam (34 B)
+    write_f32(a[0]); write_f32(a[1]); write_f32(a[2]);
+    write_f32(b[0]); write_f32(b[1]); write_f32(b[2]);
     WRITE_BYTE(sprite & 0xFF); WRITE_BYTE((sprite >> 8) & 0xFF);
     WRITE_BYTE(life);
     WRITE_BYTE(width);
@@ -162,27 +153,24 @@ static void send_fixhop_beam(edict_t *e, const float a[3], const float b[3],
 }
 ```
 
-For **retained visualizer paths (`op 3..8`)**: send `vis_begin` (`op 4`) with an incremented `gen`, stream `vis_strip` (`op 5`) and `vis_markers` (`op 6`) chunks over reliable `MSG_ONE` paced at ~4 packets/tick (well below `MAX_MSGLEN`), then send `vis_end` (`op 7`) for an atomic swap on the client. Send `vis_style` (`op 8`) for instant width/marker changes without re-uploading, and `vis_clear` (`op 3`) when turning the visualizer off.
+For **retained visualizer paths (`op 3..8`)**: send `vis_begin` (`op 4`) with an incremented `gen`, stream `vis_strip` (`op 5`) and `vis_markers` (`op 6`) chunks over reliable `MSG_ONE` paced at ~6 packets/tick (well below `MAX_MSGLEN`), then send `vis_end` (`op 7`) for an atomic swap on the client. Send `vis_style` (`op 8`) for instant width/marker changes without re-uploading, and `vis_clear` (`op 3`) when turning the visualizer off.
 
 <details>
-<summary><strong><code>FixhopBeam</code> wire format reference (op 0–8, max 192 B per message)</strong></summary>
+<summary><strong><code>FixhopBeam</code> wire format reference (op 0-8, max 192 B per message)</strong></summary>
 
-All multi-byte fields are little-endian. Coordinates use signed 1/8-unit fixed point (`q = lroundf(c * 8.0f)`):
-
-- `i24`: 3 bytes `[q & 0xFF, (q >> 8) & 0xFF, (q >> 16) & 0xFF]` (range ±1,048,576 u)
-- `i16`: 2 bytes `[d & 0xFF, (d >> 8) & 0xFF]` (step delta ±4096 u)
+All multi-byte fields are little-endian. Coordinates are raw IEEE-754 32-bit floats (`vec3` = 12 B, sent via `WRITE_LONG`).
 
 Units match `TE_BEAMPOINTS`: `life`, `width`, and `scroll` are tenths (`* 0.1`); `r`, `g`, `b`, and `brightness` are `0..255`.
 
 | op | Purpose | Channel | Payload layout |
 |---|---|---|---|
-| `0` | Single beam (`28 B`) | Unreliable | `op(u8)`, `start(3×i24)`, `end(3×i24)`, `sprite(u16)`, `life(u8)`, `width(u8)`, `r,g,b(3×u8)`, `brightness(u8)`, `scroll(u8)` |
-| `1` | Polyline strip (`19 + 6·N B`, `N ≤ 28`) | Unreliable | `op(u8)`, `sprite(u16)`, `life(u8)`, `width(u8)`, `r,g,b(3×u8)`, `brightness(u8)`, `N(u8)`, `p0(3×i24)`, `N × delta(3×i16)` |
-| `2` | Landing markers (`9 + 12·N B`, `N ≤ 15`) | Unreliable | `op(u8)`, `flags(u8, bit0=square)`, `sprite(u16)`, `life(u8)`, `width(u8)`, `brightness(u8)`, `extent(u8)`, `N(u8)`, `N × (foot(3×i24), r,g,b(3×u8))` |
+| `0` | Single beam (`34 B`) | Unreliable | `op(u8)`, `start(vec3)`, `end(vec3)`, `sprite(u16)`, `life(u8)`, `width(u8)`, `r,g,b(3×u8)`, `brightness(u8)`, `scroll(u8)` |
+| `1` | Polyline strip (`10 + 12·N B`, `N = 2..15` verts) | Unreliable | `op(u8)`, `sprite(u16)`, `life(u8)`, `width(u8)`, `r,g,b(3×u8)`, `brightness(u8)`, `N(u8)`, `points[N](vec3)` |
+| `2` | Landing markers (`9 + 15·N B`, `N = 1..12`) | Unreliable | `op(u8)`, `flags(u8, bit0=square)`, `sprite(u16)`, `life(u8)`, `width(u8)`, `brightness(u8)`, `extent(u8)`, `N(u8)`, `N × (foot(vec3), r,g,b(3×u8))` |
 | `3` | `vis_clear` (`1 B`) | Reliable | `op(u8)` |
 | `4` | `vis_begin` (`10 B`) | Reliable | `op(u8)`, `gen(u8)`, `sprite(u16)`, `flags(u8, bit0=square)`, `path_width(u8)`, `marker_width(u8)`, `extent(u8)`, `brightness(u8)`, `cull_blocks(u8, ×256 u)` |
-| `5` | `vis_strip` (`15 + 6·N B`, `N ≤ 29`) | Reliable | `op(u8)`, `gen(u8)`, `r,g,b(3×u8)`, `N(u8)`, `p0(3×i24)`, `N × delta(3×i16)` |
-| `6` | `vis_markers` (`3 + 12·N B`, `N ≤ 15`) | Reliable | `op(u8)`, `gen(u8)`, `N(u8)`, `N × (foot(3×i24), r,g,b(3×u8))` |
+| `5` | `vis_strip` (`6 + 12·N B`, `N = 2..15` verts) | Reliable | `op(u8)`, `gen(u8)`, `r,g,b(3×u8)`, `N(u8)`, `points[N](vec3)` |
+| `6` | `vis_markers` (`3 + 15·N B`, `N = 1..12`) | Reliable | `op(u8)`, `gen(u8)`, `N(u8)`, `N × (foot(vec3), r,g,b(3×u8))` |
 | `7` | `vis_end` (`2 B`) | Reliable | `op(u8)`, `gen(u8)` |
 | `8` | `vis_style` (`6 B`) | Reliable | `op(u8)`, `flags(u8, bit0=square)`, `path_width(u8)`, `marker_width(u8)`, `extent(u8)`, `cull_blocks(u8, ×256 u)` |
 

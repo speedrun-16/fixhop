@@ -26,18 +26,18 @@ namespace fixhop::beam_msg
         constexpr BYTE op_vis_end     = 7;
         constexpr BYTE op_vis_style   = 8;
 
-        constexpr int single_size        = 28;
-        constexpr int strip_hdr_size     = 19;
-        constexpr int strip_max_segs     = 28;
-        constexpr int marker_hdr_size    = 9;
-        constexpr int marker_max_cnt     = 15;
-        constexpr int vis_begin_size     = 10;
-        constexpr int vis_strip_hdr      = 15;
-        constexpr int vis_strip_max      = 29;
-        constexpr int vis_marker_hdr     = 3;
-        constexpr int vis_marker_max     = 15;
-        constexpr int vis_end_size       = 2;
-        constexpr int vis_style_size     = 6;
+        constexpr int single_size     = 34;
+        constexpr int strip_hdr_size  = 10;
+        constexpr int strip_max_verts = 15; // 10 + 12*15 = 190 B <= 192
+        constexpr int marker_hdr_size = 9;
+        constexpr int marker_max_cnt  = 12; // 9 + 15*12 = 189 B <= 192
+        constexpr int vis_begin_size  = 10;
+        constexpr int vis_strip_hdr   = 6;
+        constexpr int vis_strip_max   = 15; // 6 + 12*15 = 186 B <= 192
+        constexpr int vis_marker_hdr  = 3;
+        constexpr int vis_marker_max  = 12; // 3 + 15*12 = 183 B <= 192
+        constexpr int vis_end_size    = 2;
+        constexpr int vis_style_size  = 6;
 
         // safety caps so a buggy/malicious server cannot blow client memory
         constexpr size_t max_retained_segs    = 65536;
@@ -105,31 +105,9 @@ namespace fixhop::beam_msg
             return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
         }
 
-        inline int16_t read_i16(const BYTE *p)
+        inline void read_vec3(const BYTE *p, float out[3])
         {
-            return (int16_t)read_u16(p);
-        }
-
-        inline int32_t read_i24(const BYTE *p)
-        {
-            uint32_t u = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
-            if (u & 0x800000u)
-                u |= 0xFF000000u;
-            return (int32_t)u;
-        }
-
-        inline void read_vec_i24(const BYTE *p, int32_t out[3])
-        {
-            out[0] = read_i24(p);
-            out[1] = read_i24(p + 3);
-            out[2] = read_i24(p + 6);
-        }
-
-        inline void to_world(const int32_t q[3], float out[3])
-        {
-            out[0] = (float)q[0] * 0.125f;
-            out[1] = (float)q[1] * 0.125f;
-            out[2] = (float)q[2] * 0.125f;
+            memcpy(out, p, 12);
         }
 
         void clear_retained()
@@ -186,25 +164,21 @@ namespace fixhop::beam_msg
             if (size != single_size || !g_beam_points)
                 return;
 
-            int32_t qa[3], qb[3];
-            read_vec_i24(p + 1, qa);
-            read_vec_i24(p + 10, qb);
-
-            const int sprite = read_u16(p + 19);
+            const int sprite = read_u16(p + 25);
             if (!sprite)
                 return;
 
             float a[3], b[3];
-            to_world(qa, a);
-            to_world(qb, b);
+            read_vec3(p + 1, a);
+            read_vec3(p + 13, b);
 
-            const float life   = (float)p[21] * 0.1f;
-            const float width  = (float)p[22] * 0.1f;
-            const float r      = (float)p[23] / 255.0f;
-            const float g      = (float)p[24] / 255.0f;
-            const float bl     = (float)p[25] / 255.0f;
-            const float bright = (float)p[26] / 255.0f;
-            const float speed  = (float)p[27] * 0.1f;
+            const float life   = (float)p[27] * 0.1f;
+            const float width  = (float)p[28] * 0.1f;
+            const float r      = (float)p[29] / 255.0f;
+            const float g      = (float)p[30] / 255.0f;
+            const float bl     = (float)p[31] / 255.0f;
+            const float bright = (float)p[32] / 255.0f;
+            const float speed  = (float)p[33] * 0.1f;
 
             emit(a, b, sprite, life, width, bright, speed, r, g, bl);
         }
@@ -216,9 +190,9 @@ namespace fixhop::beam_msg
 
             const int sprite = read_u16(p + 1);
             const int count  = p[9];
-            if (!sprite || count < 1 || count > strip_max_segs)
+            if (!sprite || count < 2 || count > strip_max_verts)
                 return;
-            if (size != strip_hdr_size + count * 6)
+            if (size != strip_hdr_size + count * 12)
                 return;
 
             const float life   = (float)p[3] * 0.1f;
@@ -228,26 +202,17 @@ namespace fixhop::beam_msg
             const float bl     = (float)p[7] / 255.0f;
             const float bright = (float)p[8] / 255.0f;
 
-            int32_t cur[3];
-            read_vec_i24(p + 10, cur);
+            const BYTE *vp = p + strip_hdr_size;
+            float prev[3];
+            read_vec3(vp, prev);
+            vp += 12;
 
-            const BYTE *dp = p + strip_hdr_size;
-            for (int i = 0; i < count; i++, dp += 6)
+            for (int i = 1; i < count; i++, vp += 12)
             {
-                int32_t next[3] = {
-                    cur[0] + read_i16(dp),
-                    cur[1] + read_i16(dp + 2),
-                    cur[2] + read_i16(dp + 4),
-                };
-
-                float a[3], b[3];
-                to_world(cur, a);
-                to_world(next, b);
-                emit(a, b, sprite, life, width, bright, 0.0f, r, g, bl);
-
-                cur[0] = next[0];
-                cur[1] = next[1];
-                cur[2] = next[2];
+                float cur[3];
+                read_vec3(vp, cur);
+                emit(prev, cur, sprite, life, width, bright, 0.0f, r, g, bl);
+                memcpy(prev, cur, sizeof(prev));
             }
         }
 
@@ -261,7 +226,7 @@ namespace fixhop::beam_msg
             const int count   = p[8];
             if (!sprite || count < 1 || count > marker_max_cnt)
                 return;
-            if (size != marker_hdr_size + count * 12)
+            if (size != marker_hdr_size + count * 15)
                 return;
 
             const float life   = (float)p[4] * 0.1f;
@@ -270,17 +235,14 @@ namespace fixhop::beam_msg
             const float extent = (float)p[7];
 
             const BYTE *mp = p + marker_hdr_size;
-            for (int i = 0; i < count; i++, mp += 12)
+            for (int i = 0; i < count; i++, mp += 15)
             {
-                int32_t q[3];
-                read_vec_i24(mp, q);
-
                 float foot[3];
-                to_world(q, foot);
+                read_vec3(mp, foot);
 
-                const float r  = (float)mp[9] / 255.0f;
-                const float g  = (float)mp[10] / 255.0f;
-                const float bl = (float)mp[11] / 255.0f;
+                const float r  = (float)mp[12] / 255.0f;
+                const float g  = (float)mp[13] / 255.0f;
+                const float bl = (float)mp[14] / 255.0f;
 
                 if (!square)
                 {
@@ -327,37 +289,32 @@ namespace fixhop::beam_msg
                 return;
 
             const int count = p[5];
-            if (count < 1 || count > vis_strip_max || size != vis_strip_hdr + count * 6)
+            if (count < 2 || count > vis_strip_max || size != vis_strip_hdr + count * 12)
                 return;
 
             const float r  = (float)p[2] / 255.0f;
             const float g  = (float)p[3] / 255.0f;
             const float bl = (float)p[4] / 255.0f;
 
-            int32_t cur[3];
-            read_vec_i24(p + 6, cur);
+            const BYTE *vp = p + vis_strip_hdr;
+            float prev[3];
+            read_vec3(vp, prev);
+            vp += 12;
 
-            const BYTE *dp = p + vis_strip_hdr;
-            for (int i = 0; i < count; i++, dp += 6)
+            for (int i = 1; i < count; i++, vp += 12)
             {
-                int32_t next[3] = {
-                    cur[0] + read_i16(dp),
-                    cur[1] + read_i16(dp + 2),
-                    cur[2] + read_i16(dp + 4),
-                };
+                float cur[3];
+                read_vec3(vp, cur);
 
                 if (g_staging.segs.size() < max_retained_segs)
                 {
                     vis_seg s;
-                    to_world(cur, s.a);
-                    to_world(next, s.b);
+                    memcpy(s.a, prev, sizeof(s.a));
+                    memcpy(s.b, cur, sizeof(s.b));
                     s.r = r; s.g = g; s.bl = bl;
                     g_staging.segs.push_back(s);
                 }
-
-                cur[0] = next[0];
-                cur[1] = next[1];
-                cur[2] = next[2];
+                memcpy(prev, cur, sizeof(prev));
             }
         }
 
@@ -367,23 +324,20 @@ namespace fixhop::beam_msg
                 return;
 
             const int count = p[2];
-            if (count < 1 || count > vis_marker_max || size != vis_marker_hdr + count * 12)
+            if (count < 1 || count > vis_marker_max || size != vis_marker_hdr + count * 15)
                 return;
 
             const BYTE *mp = p + vis_marker_hdr;
-            for (int i = 0; i < count; i++, mp += 12)
+            for (int i = 0; i < count; i++, mp += 15)
             {
                 if (g_staging.markers.size() >= max_retained_markers)
                     break;
 
-                int32_t q[3];
-                read_vec_i24(mp, q);
-
                 vis_marker m;
-                to_world(q, m.foot);
-                m.r  = (float)mp[9] / 255.0f;
-                m.g  = (float)mp[10] / 255.0f;
-                m.bl = (float)mp[11] / 255.0f;
+                read_vec3(mp, m.foot);
+                m.r  = (float)mp[12] / 255.0f;
+                m.g  = (float)mp[13] / 255.0f;
+                m.bl = (float)mp[14] / 255.0f;
                 g_staging.markers.push_back(m);
             }
         }
