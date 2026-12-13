@@ -1,29 +1,79 @@
 # fixhop
 
-Auto bunnyhop client side prediction fix for counter-strike 1.6
+Client-side fixes for Counter-Strike 1.6 speedrunning.
 
-## How it works
+Each fix validates its targets at runtime before touching anything and does
+nothing on a build it does not recognise. Every fix has its own console toggle.
 
-Auto bhop applied server side from `PlayerPreThink` is invisible to the client,
+Tested against the current Steam client:
+
+```
+Protocol version 48
+Exe version 1.1.2.7/Stdio (cstrike)
+Exe build: 19:06:31 Oct  7 2024 (10210)
+```
+
+## Auto bunnyhop prediction
+
+Auto bhop applied server-side from `PlayerPreThink` is invisible to the client,
 which keeps predicting you grounded until the snapshot carrying the real hop
 lands a round trip later, so every jump starts with a lag.
 
-fixhop writes the same jump velocity on entry to `HUD_PlayerMove`, the point in the client
-pipeline where `PlayerPreThink` sits on the server so prediction matches at any ping
+fixhop writes the same jump velocity on entry to `HUD_PlayerMove`, the point in
+the client pipeline where `PlayerPreThink` sits on the server, so prediction
+matches at any ping.
 
-it also puts back the `oldbuttons` bits the server never sends, which is what makes a held duck flicker.
+It also restores the `oldbuttons` bits (`IN_DUCK` and `IN_JUMP`) the server
+never sends in `entity_state_t`, which fixes held-duck flickering and phantom
+resimulation hops.
 
 The write works because `pm_shared` is the same code on both sides and
 `velocity[2]` on entry is the only thing that differs:
 
 ```c
 PM_CategorizePosition();              // velocity[2] > 180 sets onground = -1
-if (buttons & IN_JUMP) PM_Jump();     // airborne: no op, grounded: jump not released, no op
+if (buttons & IN_JUMP) PM_Jump();     // airborne: no-op, grounded: jump not released, no-op
 if (onground != -1) {
     velocity[2] = 0;                  // where an unpredicted hop dies
     PM_Friction();
 }
 ```
+
+## Sensitivity below 0.2
+
+The stock client snaps `sensitivity` under `0.2` to `1` every couple of seconds
+and then reverts it. fixhop locates that branch in `client.dll` by signature
+and skips it.
+
+## Beams beyond 4096 units & batched paths (`FixhopBeam`)
+
+Temp entity coordinates travel as 16-bit signed values in eighths of a unit, so
+a `TE_BEAMPOINTS` endpoint past ±4096 wraps by 8192 and draws on the far side
+of the map.
+
+fixhop hooks a custom usermsg (`FixhopBeam`) through the engine's public
+`pfnHookUserMsg` and draws directly through `pEfxAPI->R_BeamPoints` (no engine
+signature scan or code patch required). A fixhop-aware server sends:
+
+- **Single beams (`op 0`)** with 24-bit fixed-point coordinates (±1,048,576
+  units) when a beam leaves ±4096. In-range beams stay standard `TE_BEAMPOINTS`.
+- **Batched polyline strips (`op 1`)** and **landing markers (`op 2`)** so
+  visualizer paths pack ~4–8× denser per datagram.
+
+Stock servers never register `FixhopBeam`, so unrelated servers and map beams
+are completely untouched. See [Server admins](#server-admins) for the wire
+format.
+
+## Beam flicker past 128 beams
+
+The client engine draws beams from a fixed pool of 128 and silently drops the
+129th. Server beams carry a life and are re-sent every redraw, so once more
+than 128 are live the set that gets a slot changes frame to frame and the whole
+lot flickers.
+
+fixhop hooks `R_ClearBeams` (which rebuilds the beam free list on every map
+clear) and prepends a block of 4096 extra beam slots to the free head. Purely
+client-side.
 
 ## Build
 
@@ -34,10 +84,10 @@ artifacts hang off every successful GitHub Actions run:
 
 | archive | contents |
 |---|---|
-| `fixhop-asi.zip` | `fixhop.asi`, the drop in route |
+| `fixhop-asi.zip` | `fixhop.asi`, the drop-in route |
 | `fixhop-injector.zip` | `fixhop.dll`, `inject.exe` and `run.bat` |
 
-To build it yourself you need the 32 bit MSVC toolset, since `hl.exe` is x86.
+To build it yourself you need the 32-bit MSVC toolset, since `hl.exe` is x86:
 
 ```
 cmake -S . -B build -A Win32
@@ -46,42 +96,81 @@ cmake --build build --config Release
 
 ## Run
 
-Drop `fixhop.asi` next to `hl.exe`. \
-I'd suggest to play with `-insecure` parameter. \
-The other route is `run.bat`, which passes that for you and injects
-`fixhop.dll` into the client instead.
+> **VAC warning:** fixhop hooks and patches the running game client. **Always
+> launch Counter-Strike with `-insecure`** (Steam → Counter-Strike → Properties
+> → Launch Options → `-insecure`), and remove `fixhop.asi` before joining
+> VAC-secured servers.
+
+Two ways to load it (pick one—do not use both at the same time):
+
+1. **Drop-in (`.asi`):** Put `fixhop.asi` next to `hl.exe` (and add `-insecure`
+   to your Steam launch options). Delete `fixhop.asi` to uninstall.
+2. **Injector (`run.bat`):** Extract `fixhop-injector.zip` anywhere and run
+   `run.bat`, which launches Counter-Strike through Steam with `-insecure` and
+   injects `fixhop.dll`.
 
 Console cvars:
 
-| cvar | |
-|---|---|
-| `fixhop_version` | version, and how a server detects the fix |
-| `fixhop_enabled` | live toggle |
-| `fixhop_debug` | overlay plus `fixhop.log` |
+| cvar | default | description |
+|---|---|---|
+| `fixhop_version` | build version | version string, also how servers detect fixhop |
+| `fixhop_enabled` | `1` | live toggle for auto-bhop prediction (set `0` on non-autobhop servers) |
+| `fixhop_sensfix` | `1` | live toggle for the sensitivity `< 0.2` fix |
+| `fixhop_beamfix` | `1` | live toggle for the `FixhopBeam` usermsg receiver |
+| `fixhop_beamcap` | `1` | toggle for the +4096 beam pool (turning off takes effect next map) |
+| `fixhop_debug` | `0` | live toggle for the in-game `Con_NPrintf` status overlay |
 
-`fixhop.log`, written beside the module, should report `layout validated` once
-you are in a map. If it never does, the struct offsets did not check out and
-nothing was touched.
+Cvars register on the first engine frame (after `config.cfg` runs), so set them
+from the console or a bind.
+
+`fixhop.log`, written beside the module, always records what each fix found and
+did.
 
 ## Server admins
 
-fixhop assumes a jump velocity of 250, which is what the speedrun mod uses. If
-yours differs, publish it in physinfo under `jz` and connected clients pick it
-up:
+### Jump velocity (`jz`)
 
+fixhop assumes a jump velocity of `250`, which is what the speedrun mod uses.
+If yours differs, publish it in `physinfo` under `jz` and connected clients
+pick it up:
+
+```c
+engfunc(EngFunc_SetPhysicsKeyValue, id, "jz", "250.0")       // AMXX
+g_engfuncs.pfnSetPhysicsKeyValue(edict, "jz", "250.0");      // Metamod
 ```
-engfunc(EngFunc_SetPhysicsKeyValue, id, "jz", "250.0")       // amxx
-g_engfuncs.pfnSetPhysicsKeyValue(edict, "jz", "250.0");      // metamod
-```
 
-Set it on connect and whenever it changes. It is per player, so per class or per
-mode heights work.
+Set it on connect and whenever it changes. It is per player, so per-category or
+per-mode jump heights work.
 
-If your auto bhop runs the engine's own `PM_Jump` instead (ReGameDLL's
-`sv_autobunnyhopping`) the value is `sqrt(2 * 800 * mp_jump_height)`, 268 by default.
+If your server uses ReGameDLL's `sv_autobunnyhopping` (`PM_Jump` with the stock
+45-unit jump height), the jump velocity is `sqrt(2 * 800 * 45)` ≈ `268.33`.
 
-To detect the fix query `fixhop_version` with `pfnQueryClientCvarValue2`. \
-Client without it answers `Bad CVAR request`.
+### Client detection
+
+Query `fixhop_version` with `pfnQueryClientCvarValue2`. A client without fixhop
+answers `Bad CVAR request`.
+
+### `FixhopBeam` usermsg
+
+Register a variable-length usermsg named `"FixhopBeam"` (`size = -1`) once on
+startup and send it **only** via `MSG_ONE_UNRELIABLE` to clients that answered
+`fixhop_version`. Keep sending normal `TE_BEAMPOINTS` to stock clients (and for
+in-range beams).
+
+All multi-byte fields are little-endian. Coordinates use signed 1/8-unit fixed
+point (`q = lroundf(c * 8.0f)`):
+
+- `i24`: 3 bytes `[q & 0xFF, (q >> 8) & 0xFF, (q >> 16) & 0xFF]` (range ±1,048,576 units)
+- `i16`: 2 bytes `[d & 0xFF, (d >> 8) & 0xFF]` (step delta ±4096 units)
+
+| op | purpose | payload layout (max 192 B) |
+|---|---|---|
+| `0` | Single beam (`28 B`) | `op(u8)`, `start(3×i24)`, `end(3×i24)`, `sprite(u16)`, `life(u8)`, `width(u8)`, `r,g,b(3×u8)`, `brightness(u8)`, `scroll(u8)` |
+| `1` | Polyline strip (`19 + 6·N B`, `N ≤ 28`) | `op(u8)`, `sprite(u16)`, `life(u8)`, `width(u8)`, `r,g,b(3×u8)`, `brightness(u8)`, `N(u8)`, `p0(3×i24)`, `N × delta(3×i16)` |
+| `2` | Landing markers (`9 + 12·N B`, `N ≤ 15`) | `op(u8)`, `flags(u8, bit0=square)`, `sprite(u16)`, `life(u8)`, `width(u8)`, `brightness(u8)`, `extent(u8)`, `N(u8)`, `N × (foot(3×i24), r,g,b(3×u8))` |
+
+Units match `TE_BEAMPOINTS`: `life`, `width`, and `scroll` are tenths (`* 0.1`);
+`r`, `g`, `b`, and `brightness` are `0..255`.
 
 ## Author
 
