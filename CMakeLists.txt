@@ -1,10 +1,10 @@
-# fixhop - client side auto bhop prediction fix for counter-strike 1.6
+# fixhop - client side fixes for counter-strike 1.6 speedrunning
 
 cmake_minimum_required(VERSION 3.21)
 
 project(fixhop
     VERSION 1.0.0
-    DESCRIPTION "client side auto bhop prediction fix for counter-strike 1.6"
+    DESCRIPTION "client side fixes for counter-strike 1.6 speedrunning"
     LANGUAGES CXX
 )
 
@@ -88,20 +88,29 @@ foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
 endforeach()
 
 add_library(fixhop SHARED
-    src/fixhop.cpp
-    src/engfuncs.cpp
-    src/asi.cpp
+    # core runtime and entrypoints
+    src/core/fixhop.cpp
+    src/core/asi.cpp
+    src/core/detour.cpp
+    src/core/engfuncs.cpp
+    src/core/log.cpp
+    src/core/module.cpp
+    # fixes
+    src/fixes/bhop/bhop.cpp
+    src/fixes/sensitivity/sensfix.cpp
+    src/fixes/beams/beam_msg.cpp
+    src/fixes/beams/beam_pool.cpp
 )
 set_target_properties(fixhop PROPERTIES PREFIX "")
 
 add_executable(inject
-    src/inject.cpp
+    src/injector/inject.cpp
 )
 
 # the .asi is a byte copy of the dll, so it carries fixhop.dll as its original
 # filename. that is the truth about where it came from
 add_fixhop_version(fixhop
-    "Client side auto bunnyhop prediction fix for Counter-Strike 1.6"
+    "Client side fixes for Counter-Strike 1.6 speedrunning"
     VFT_DLL "fixhop.dll")
 
 add_fixhop_version(inject
@@ -115,7 +124,10 @@ add_custom_target(fixhop_version ALL
     VERBATIM
 )
 add_dependencies(fixhop fixhop_version)
-target_include_directories(fixhop PRIVATE "${CMAKE_BINARY_DIR}/generated")
+target_include_directories(fixhop PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_BINARY_DIR}/generated"
+)
 
 foreach(target fixhop inject)
     target_compile_definitions(${target} PRIVATE
@@ -131,7 +143,9 @@ endforeach()
 
 # a dll's subsystem is not used by the loader, but keep it matching what was
 # tested in game rather than taking the linker's console default
-target_link_options(fixhop PRIVATE /SUBSYSTEM:WINDOWS)
+if(MSVC)
+    target_link_options(fixhop PRIVATE /SUBSYSTEM:WINDOWS)
+endif()
 
 target_link_libraries(fixhop PRIVATE kernel32 user32)
 target_link_libraries(inject PRIVATE kernel32)

@@ -1,4 +1,4 @@
-#include "engfuncs.h"
+#include "core/engfuncs.h"
 
 #include <cstring>
 
@@ -13,6 +13,8 @@ namespace fixhop
                 return false;
 
             return engine.contains(table[register_variable_index])
+                && engine.contains(table[hook_user_msg_index])
+                && engine.contains(table[con_printf_index])
                 && engine.contains(table[get_cvar_pointer_index]);
         }
 
@@ -49,7 +51,7 @@ namespace fixhop
             if (!init)
                 return nullptr;
 
-            for (int i = 0; i < 96; i++)
+            for (int i = 0; i < 96 && client_rng.contains(init + i + 4); i++)
             {
                 if (init[i] != 0xBF)
                     continue;
@@ -63,25 +65,18 @@ namespace fixhop
         }
 
         // the table is a long run of consecutive pointers into the engine image
-        // and nothing else in client.dll's data looks like that. section memory
-        // is always readable, so probing each slot would only make it slow
-        void **from_scan(HMODULE client, const code_range &client_rng, const code_range &engine)
+        // and nothing else in client.dll's data looks like that
+        void **from_scan(const code_range &client_rng, const code_range &engine)
         {
             constexpr int needed = 64;
+            void **found = nullptr;
 
-            auto *dos = (IMAGE_DOS_HEADER *)client;
-            auto *nt = (IMAGE_NT_HEADERS *)((BYTE *)client + dos->e_lfanew);
-            IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+            each_section(client_rng, IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_READ, [&](const section &s) {
+                if (found)
+                    return;
 
-            for (int s = 0; s < nt->FileHeader.NumberOfSections; s++)
-            {
-                const DWORD wanted = IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_READ;
-                if ((sec[s].Characteristics & wanted) != wanted)
-                    continue;
-
-                auto **start = (void **)(client_rng.base + sec[s].VirtualAddress);
-                auto **end = (void **)(client_rng.base + sec[s].VirtualAddress
-                                       + (sec[s].Misc.VirtualSize & ~3u));
+                auto **start = (void **)s.begin;
+                auto **end = (void **)(s.begin + ((s.end - s.begin) & ~3u));
 
                 void **run = nullptr;
                 for (void **p = start; p < end; p++)
@@ -96,37 +91,20 @@ namespace fixhop
                     // cl_enginefunc_t's first member is pfnSPR_Load, so a run
                     // begins exactly at the table
                     if (run && (p - run) >= needed && slots_plausible(run, engine) && validate(run))
-                        return run;
+                    {
+                        found = run;
+                        return;
+                    }
 
                     run = nullptr;
                 }
 
                 if (run && (end - run) >= needed && slots_plausible(run, engine) && validate(run))
-                    return run;
-            }
+                    found = run;
+            });
 
-            return nullptr;
+            return found;
         }
-    }
-
-    code_range module_range(const char *name)
-    {
-        code_range r;
-        HMODULE m = GetModuleHandleA(name);
-        if (!m)
-            return r;
-
-        auto *dos = (IMAGE_DOS_HEADER *)m;
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE)
-            return r;
-
-        auto *nt = (IMAGE_NT_HEADERS *)((BYTE *)m + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE)
-            return r;
-
-        r.base = (BYTE *)m;
-        r.size = nt->OptionalHeader.SizeOfImage;
-        return r;
     }
 
     void **find_engfuncs(HMODULE client)
@@ -149,6 +127,6 @@ namespace fixhop
         if (void **t = from_initialize(client, client_rng, engine))
             return t;
 
-        return from_scan(client, client_rng, engine);
+        return from_scan(client_rng, engine);
     }
 }

@@ -1,6 +1,6 @@
 build/
 
-# build outputs, next to the run.bat and fixhop.ini that are tracked
+# build outputs, next to the run.bat that is tracked
 bin/fixhop.dll
 bin/fixhop.asi
 bin/inject.exe
