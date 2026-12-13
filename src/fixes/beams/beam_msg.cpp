@@ -83,14 +83,16 @@ namespace fixhop::beam_msg
             }
         };
 
-        beam_points_fn       g_beam_points = nullptr;
-        triangleapi_t       *g_tri         = nullptr;
-        get_level_name_fn    g_level_name  = nullptr;
-        get_model_by_index_fn g_get_model  = nullptr;
+        beam_points_fn        g_beam_points = nullptr;
+        triangleapi_t        *g_tri         = nullptr;
+        get_level_name_fn     g_level_name  = nullptr;
+        get_model_by_index_fn g_get_model   = nullptr;
+        server_cmd_fn         g_server_cmd  = nullptr;
 
-        bool g_hooked  = false;
-        bool g_enabled = true;
-        unsigned g_drawn = 0;
+        bool g_hooked       = false;
+        bool g_enabled      = true;
+        bool g_server_aware = false; // server sent at least one FixhopBeam on this map
+        unsigned g_drawn    = 0;
 
         vis_scene g_active;
         vis_scene g_staging;
@@ -137,6 +139,12 @@ namespace fixhop::beam_msg
             g_staging_open = false;
         }
 
+        void clear_session()
+        {
+            clear_retained();
+            g_server_aware = false;
+        }
+
         // keep retained paths bound strictly to the current map session:
         // disconnect, server switch, or map change all invalidate immediately
         bool sync_level()
@@ -147,9 +155,10 @@ namespace fixhop::beam_msg
             const char *lvl = g_level_name();
             if (!lvl || !lvl[0])
             {
-                if (g_last_level[0] || !g_active.segs.empty() || !g_active.markers.empty() || g_staging_open)
+                if (g_last_level[0] || g_server_aware || !g_active.segs.empty()
+                    || !g_active.markers.empty() || g_staging_open)
                 {
-                    clear_retained();
+                    clear_session();
                     g_last_level[0] = 0;
                 }
                 return false;
@@ -158,7 +167,7 @@ namespace fixhop::beam_msg
             if (strcmp(lvl, g_last_level) != 0)
             {
                 if (g_last_level[0] != 0)
-                    clear_retained();
+                    clear_session();
                 strncpy(g_last_level, lvl, sizeof(g_last_level) - 1);
                 g_last_level[sizeof(g_last_level) - 1] = 0;
             }
@@ -414,6 +423,7 @@ namespace fixhop::beam_msg
             if (!buf || size < 1)
                 return 1;
 
+            g_server_aware = true;
             const auto *p = (const BYTE *)buf;
 
             // always accept retained state updates even while fixhop_beamfix 0,
@@ -514,6 +524,10 @@ namespace fixhop::beam_msg
         g_beam_points = (beam_points_fn)efx[efx_beam_points_index];
         ((hook_user_msg_fn)hook_fn)(msg_name, &on_beam_msg);
 
+        void *srv_fn = engfuncs[server_cmd_index];
+        if (engine.contains(srv_fn))
+            g_server_cmd = (server_cmd_fn)srv_fn;
+
         // pTriAPI + level/model helpers for retained visualizer rendering
         auto *tri = (triangleapi_t *)engfuncs[tri_api_index];
         void *lvl_fn = engfuncs[get_level_name_index];
@@ -545,11 +559,16 @@ namespace fixhop::beam_msg
         g_enabled = on;
         if (g_hooked)
             log_line(on ? "[fixhop] beamfix: on" : "[fixhop] beamfix: off");
+
+        // tell a FixhopBeam-aware server immediately so it switches between
+        // FixhopBeam and stock TE_BEAMPOINTS without polling
+        if (g_server_aware && g_server_cmd)
+            g_server_cmd(on ? "fixhop_beamfix 1" : "fixhop_beamfix 0");
     }
 
     void on_map_clear()
     {
-        clear_retained();
+        clear_session();
     }
 
     void on_draw_triangles()
@@ -641,7 +660,7 @@ namespace fixhop::beam_msg
 
     void reset()
     {
-        clear_retained();
+        clear_session();
         g_last_level[0] = 0;
         g_drawn = 0;
     }

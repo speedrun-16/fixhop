@@ -54,6 +54,7 @@ namespace fixhop
     using con_printf_fn = void(__cdecl *)(const char *fmt, ...);
     using user_msg_hook_fn = int(__cdecl *)(const char *name, int size, void *buf);
     using hook_user_msg_fn = int(__cdecl *)(const char *name, user_msg_hook_fn fn);
+    using server_cmd_fn = int(__cdecl *)(const char *cmd);
     using beam_points_fn = void *(__cdecl *)(float *start, float *end, int model, float life,
                                              float width, float amplitude, float brightness,
                                              float speed, int start_frame, float frame_rate,
@@ -64,6 +65,7 @@ namespace fixhop
     // for the table alignment across every index below and immediately after it
     constexpr int register_variable_index = 14;
     constexpr int hook_user_msg_index = 18;
+    constexpr int server_cmd_index = 19;
     constexpr int con_printf_index = 40;
     constexpr int get_cvar_pointer_index = 72;
     constexpr int get_level_name_index = 74;
