@@ -2,8 +2,6 @@
 
 Client-side fixes for Counter-Strike 1.6 speedrunning.
 
-Every fix validates its targets at runtime before touching anything and does nothing on an unrecognised client build. Each one can be toggled live from the console.
-
 | Fix | What it solves | Toggle | Server support |
 |---|---|---|---|
 | **Auto-bhop prediction** | Removes high-ping jump delay & held-duck flicker | `fixhop_enabled` | Optional (`jz` in `physinfo`) |
@@ -24,9 +22,9 @@ Exe build: 19:06:31 Oct  7 2024 (10210)
 ## Install & Run
 
 > [!WARNING]
-> **VAC safety:** fixhop hooks and patches the running game client and **refuses to start unless Counter-Strike is launched with `-insecure`**. Add `-insecure` to your Steam Launch Options (`Steam → Counter-Strike → Properties → Launch Options`), and remove `fixhop.asi` when you want to play on VAC-secured servers.
+> **VAC safety:** fixhop hooks and patches the running game client and **refuses to start (showing an error dialog and exiting) unless Counter-Strike is launched with `-insecure`**. Add `-insecure` to your Steam Launch Options (`Steam -> Counter-Strike -> Properties -> Launch Options`), and remove `fixhop.asi` when you want to play on VAC-secured servers.
 
-Download from the [latest release](https://github.com/speedrun-16/fixhop/releases/latest) or the rolling [nightly build](https://github.com/speedrun-16/fixhop/releases/tag/nightly) (also attached to every GitHub Actions run). Pick **one** route (do not use both at the same time):
+Download from the [latest release](https://github.com/speedrun-16/fixhop/releases/latest) or the rolling [nightly build](https://github.com/speedrun-16/fixhop/releases/tag/nightly).
 
 | Archive | Route | How to use |
 |---|---|---|
@@ -186,8 +184,6 @@ Requires a 32-bit MSVC toolset (`hl.exe` is x86):
 cmake -S . -B build -A Win32
 cmake --build build --config Release
 ```
-
-Outputs are written to `bin/` (`fixhop.dll`, `fixhop.asi`, `inject.exe`).
 
 ## Author
 

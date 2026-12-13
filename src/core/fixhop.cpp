@@ -25,6 +25,8 @@
 
 namespace fixhop
 {
+    void refuse_if_missing_insecure();
+
     namespace
     {
         using player_move_fn = void(__cdecl *)(playermove_t *pm, int server);
@@ -285,24 +287,17 @@ namespace fixhop
             return false;
         }
 
-        // runs off the loader lock: logs, tells the user why startup was
-        // blocked, and exits hl.exe before any game code runs with fixhop loaded
-        DWORD WINAPI refuse_without_insecure(LPVOID param)
+        HINSTANCE g_inst = nullptr;
+        bool g_missing_insecure = false;
+        volatile LONG g_refuse_shown = 0;
+
+        // runs off the loader lock if RIB_Main is never called (e.g. DLL injection)
+        DWORD WINAPI refuse_without_insecure(LPVOID)
         {
-            auto inst = (HINSTANCE)param;
-            log_init(inst);
-            log_line("[fixhop] refused to start: -insecure launch option is missing");
-
-            MessageBoxA(
-                nullptr,
-                "fixhop requires Counter-Strike to be launched with -insecure.\n\n"
-                "Add -insecure to your Steam Launch Options "
-                "(Counter-Strike -> Properties -> Launch Options), "
-                "or remove fixhop.asi to play on VAC-secured servers.",
-                "fixhop",
-                MB_OK | MB_ICONERROR | MB_TOPMOST);
-
-            ExitProcess(1);
+            // give Miles a brief window to call RIB_Main synchronously on the main thread
+            Sleep(150);
+            refuse_if_missing_insecure();
+            return 0;
         }
 
         DWORD WINAPI worker(LPVOID param)
@@ -340,6 +335,49 @@ namespace fixhop
         }
     }
 
+    BOOL CALLBACK hide_process_window(HWND hwnd, LPARAM pid)
+    {
+        DWORD win_pid = 0;
+        const DWORD win_tid = GetWindowThreadProcessId(hwnd, &win_pid);
+        if (win_pid == (DWORD)pid && IsWindowVisible(hwnd))
+        {
+            if (win_tid == GetCurrentThreadId())
+                ShowWindow(hwnd, SW_HIDE);
+            else
+                ShowWindowAsync(hwnd, SW_HIDE);
+        }
+        return TRUE;
+    }
+
+    // called synchronously from RIB_Main on the main thread for .asi loads
+    // (halting game startup before the menu), or from the fallback thread when
+    // injected as a .dll
+    void refuse_if_missing_insecure()
+    {
+        if (!g_missing_insecure)
+            return;
+        if (InterlockedExchange(&g_refuse_shown, 1) != 0)
+            return;
+
+        log_init(g_inst);
+        log_line("[fixhop] refused to start: -insecure launch option is missing");
+
+        // hide any game window and restore desktop display mode so the game
+        // disappears immediately as the dialog opens
+        EnumWindows(hide_process_window, (LPARAM)GetCurrentProcessId());
+        ChangeDisplaySettingsW(nullptr, 0);
+
+        MessageBoxA(
+            nullptr,
+            "fixhop requires Counter-Strike to be launched with -insecure.\n\n"
+            "Add -insecure to your Steam Launch Options "
+            "(Counter-Strike -> Properties -> Launch Options).",
+            "fixhop",
+            MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST | MB_SYSTEMMODAL);
+
+        ExitProcess(1);
+    }
+
     void attach(HINSTANCE inst)
     {
         // prevent a second copy (e.g. fixhop.asi + fixhop.dll) from installing
@@ -354,15 +392,17 @@ namespace fixhop
         }
 
         // miles frees a .asi that registers no codec. pin the module before it
-        // can happen (needed both for hooks and while refuse_without_insecure
+        // can happen (needed both for hooks and while refuse_if_missing_insecure
         // displays its dialog)
         HMODULE self = nullptr;
         GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
                            (LPCSTR)inst, &self);
 
+        g_inst = inst;
         if (!has_insecure_arg())
         {
-            if (HANDLE th = CreateThread(nullptr, 0, refuse_without_insecure, inst, 0, nullptr))
+            g_missing_insecure = true;
+            if (HANDLE th = CreateThread(nullptr, 0, refuse_without_insecure, nullptr, 0, nullptr))
                 CloseHandle(th);
             return;
         }

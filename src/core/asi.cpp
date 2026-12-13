@@ -9,8 +9,14 @@
 // "RIB_Main". we export it and register nothing. __stdcall is not optional:
 // miles pushes five arguments and expects the callee to clean them up
 
+namespace fixhop
+{
+    void refuse_if_missing_insecure();
+}
+
 extern "C" int __stdcall RIB_Main(void *, void *, void *, void *, void *)
 {
+    fixhop::refuse_if_missing_insecure();
     return 0;
 }
 
