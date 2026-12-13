@@ -39,6 +39,7 @@ Cvars register on the first engine frame (after `config.cfg` runs), so set them 
 |---|---|---|
 | `fixhop_version` | build version | Version string (used by servers to detect fixhop) |
 | `fixhop_enabled` | `1` | Auto-bhop prediction (`0` on non-autobhop servers) |
+| `fixhop_mute_jumps` | `0` | Mute predicted jump sounds (`1` = silent jumps) |
 | `fixhop_sensfix` | `1` | Sensitivity `< 0.2` snap fix |
 | `fixhop_beamfix` | `1` | `FixhopBeam` usermsg receiver & retained visualizer |
 | `fixhop_beamcap` | `1` | `+4096` beam pool (turning off takes effect next map) |

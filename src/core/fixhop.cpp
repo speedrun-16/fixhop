@@ -38,6 +38,7 @@ namespace fixhop
 
         void **g_engfuncs = nullptr;
         cvar_t *g_cv_enabled = nullptr;
+        cvar_t *g_cv_mute_jumps = nullptr;
         cvar_t *g_cv_debug = nullptr;
         cvar_t *g_cv_sensfix = nullptr;
         cvar_t *g_cv_beamfix = nullptr;
@@ -111,13 +112,14 @@ namespace fixhop
 
             g_cv_version = reg("fixhop_version", build_version, 0);
             g_cv_enabled = reg("fixhop_enabled", "1", 0);
+            g_cv_mute_jumps = reg("fixhop_mute_jumps", "0", 0);
             g_cv_debug = reg("fixhop_debug", "0", 0);
             g_cv_sensfix = reg("fixhop_sensfix", "1", 0);
             g_cv_beamfix = reg("fixhop_beamfix", "1", 0);
             g_cv_beamcap = reg("fixhop_beamcap", "1", 0);
 
-            log_line("[fixhop] registered fixhop_version=%s, fixhop_enabled, fixhop_debug, "
-                     "fixhop_sensfix, fixhop_beamfix, fixhop_beamcap (engfuncs at %p)",
+            log_line("[fixhop] registered fixhop_version=%s, fixhop_enabled, fixhop_mute_jumps, "
+                     "fixhop_debug, fixhop_sensfix, fixhop_beamfix, fixhop_beamcap (engfuncs at %p)",
                      build_version, (void *)g_engfuncs);
 
             beam_msg::attach(g_engfuncs);
@@ -130,6 +132,7 @@ namespace fixhop
                 g_debug = (g_cv_debug->value != 0.0f);
 
             bhop::enable(!g_cv_enabled || g_cv_enabled->value != 0.0f);
+            bhop::mute_jumps(g_cv_mute_jumps && g_cv_mute_jumps->value != 0.0f);
             sensfix::enable(!g_cv_sensfix || g_cv_sensfix->value != 0.0f);
             beam_msg::enable(!g_cv_beamfix || g_cv_beamfix->value != 0.0f);
             beam_pool::enable(!g_cv_beamcap || g_cv_beamcap->value != 0.0f);
@@ -226,6 +229,9 @@ namespace fixhop
             ((player_move_fn)g_move.target)(pm, server);
             g_move.write();
 
+            if (pm && g_layout_ok)
+                bhop::on_player_move_post(pm);
+
             if (pm && g_layout_ok && g_debug && pm->Con_NPrintf && !pm->server)
                 draw_overlay(pm);
         }
@@ -318,7 +324,7 @@ namespace fixhop
                     g_frame = detour{};
                     g_tris = detour{};
                     g_engfuncs = nullptr;
-                    g_cv_version = g_cv_enabled = g_cv_debug = g_cv_sensfix = nullptr;
+                    g_cv_version = g_cv_enabled = g_cv_mute_jumps = g_cv_debug = g_cv_sensfix = nullptr;
                     g_cv_beamfix = g_cv_beamcap = nullptr;
                     g_cvar_attempts = 0;
                     g_bootstrapped = false;

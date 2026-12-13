@@ -92,6 +92,36 @@ typedef struct pmtrace_s
     int       hitgroup;
 } pmtrace_t;
 
+typedef struct movevars_s
+{
+    float    gravity;
+    float    stopspeed;
+    float    maxspeed;
+    float    spectatormaxspeed;
+    float    accelerate;
+    float    airaccelerate;
+    float    wateraccelerate;
+    float    friction;
+    float    edgefriction;
+    float    waterfriction;
+    float    entgravity;
+    float    bounce;
+    float    stepsize;
+    float    maxvelocity;
+    float    zmax;
+    float    waveHeight;
+    qboolean footsteps;
+    char     skyName[32];
+    float    rollangle;
+    float    rollspeed;
+    float    skycolor_r;
+    float    skycolor_g;
+    float    skycolor_b;
+    float    skyvec_x;
+    float    skyvec_y;
+    float    skyvec_z;
+} movevars_t;
+
 typedef struct playermove_s
 {
     int      player_index;
@@ -185,7 +215,7 @@ typedef struct playermove_s
     void *PM_HullPointContents;
     void *PM_PlayerTrace;
     void *PM_TraceLine;
-    void *RandomLong;
+    int  (*RandomLong)(int lLow, int lHigh);
     void *RandomFloat;
     void *PM_GetModelType;
     void *PM_GetModelBounds;
@@ -200,5 +230,6 @@ typedef struct playermove_s
     // engine uses it to gate one-shot effects (sounds, events) so they do not
     // fire again on every resimulation -- we use it the same way for counting.
     qboolean runfuncs;
-    // ...PM_PlaySound and friends follow; we do not need them.
+    void (*PM_PlaySound)(int channel, const char *sample, float volume, float attenuation, int fFlags, int pitch);
+    // ...PM_TraceTexture and friends follow; we do not need them.
 } playermove_t;
