@@ -9,6 +9,7 @@
 #include "core/module.h"
 #include "core/sdk.h"
 #include "core/version.h"
+#include "fixes/avatars/avatars.h"
 #include "fixes/beams/beam_msg.h"
 #include "fixes/beams/beam_pool.h"
 #include "fixes/bhop/bhop.h"
@@ -22,6 +23,7 @@
 //   sensfix    the client's sensitivity snap under 0.2, a code patch
 //   beam_msg   FixhopBeam usermsg: beams past +-4096 and batched visualizer paths
 //   beam_pool  the engine's 128 beam pool, enlarged so beams stop flickering
+//   avatars    scoreboard avatars of non-friends, requested from Steam when missing
 
 namespace fixhop
 {
@@ -43,6 +45,7 @@ namespace fixhop
         cvar_t *g_cv_sensfix = nullptr;
         cvar_t *g_cv_beamfix = nullptr;
         cvar_t *g_cv_beamcap = nullptr;
+        cvar_t *g_cv_avatars = nullptr;
         cvar_t *g_cv_version = nullptr;
         int g_cvar_attempts = 0;
         bool g_bootstrapped = false;
@@ -89,7 +92,7 @@ namespace fixhop
         }
 
         // fixhop_version is detection probe
-        // fixhop_enabled, fixhop_debug, fixhop_sensfix, fixhop_beamfix and fixhop_beamcap are live toggles
+        // fixhop_enabled, fixhop_debug, fixhop_sensfix, fixhop_beamfix, fixhop_beamcap and fixhop_avatars are live toggles
         // registered from inside the hook, on the engine's own thread: cvar registration walks a global list
         constexpr int max_cvar_attempts = 20;
 
@@ -117,9 +120,10 @@ namespace fixhop
             g_cv_sensfix = reg("fixhop_sensfix", "1", 0);
             g_cv_beamfix = reg("fixhop_beamfix", "1", 0);
             g_cv_beamcap = reg("fixhop_beamcap", "1", 0);
+            g_cv_avatars = reg("fixhop_avatars", "1", 0);
 
             log_line("[fixhop] registered fixhop_version=%s, fixhop_enabled, fixhop_mute_jumps, "
-                     "fixhop_debug, fixhop_sensfix, fixhop_beamfix, fixhop_beamcap (engfuncs at %p)",
+                     "fixhop_debug, fixhop_sensfix, fixhop_beamfix, fixhop_beamcap, fixhop_avatars (engfuncs at %p)",
                      build_version, (void *)g_engfuncs);
 
             beam_msg::attach(g_engfuncs);
@@ -136,6 +140,7 @@ namespace fixhop
             sensfix::enable(!g_cv_sensfix || g_cv_sensfix->value != 0.0f);
             beam_msg::enable(!g_cv_beamfix || g_cv_beamfix->value != 0.0f);
             beam_pool::enable(!g_cv_beamcap || g_cv_beamcap->value != 0.0f);
+            avatars::enable(!g_cv_avatars || g_cv_avatars->value != 0.0f);
         }
 
         // cvars and the console banner
@@ -182,6 +187,7 @@ namespace fixhop
             beam_msg::overlay(pm, 3);
             const unsigned extra = beam_pool::extra();
             pm->Con_NPrintf(4, "beamcap %s   +%u extra", extra ? "on" : "off", extra);
+            pm->Con_NPrintf(5, "avatars %s   %u requested", avatars::applied() ? "on" : "off", avatars::requests());
         }
 
         // one shot: the bootstrap is all this is for, so it unhooks itself once
@@ -325,7 +331,7 @@ namespace fixhop
                     g_tris = detour{};
                     g_engfuncs = nullptr;
                     g_cv_version = g_cv_enabled = g_cv_mute_jumps = g_cv_debug = g_cv_sensfix = nullptr;
-                    g_cv_beamfix = g_cv_beamcap = nullptr;
+                    g_cv_beamfix = g_cv_beamcap = g_cv_avatars = nullptr;
                     g_cvar_attempts = 0;
                     g_bootstrapped = false;
                     sensfix::reset();

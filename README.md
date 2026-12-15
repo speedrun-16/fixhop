@@ -8,6 +8,7 @@ Client-side fixes for Counter-Strike 1.6 speedrunning.
 | **Sensitivity `< 0.2`** | Stops the client snapping low sensitivity to `1` | `fixhop_sensfix` | None |
 | **Beam pool (`+4096`)** | Eliminates beam flicker past the engine's 128-beam cap | `fixhop_beamcap` | None |
 | **`FixhopBeam`** | Beams past ±4096 units & flicker-free retained visualizer paths | `fixhop_beamfix` | Required (`FixhopBeam` usermsg) |
+| **Scoreboard avatars** | Shows non-friends' Steam avatars again (temporary Steam client workaround) | `fixhop_avatars` | None |
 
 Tested on the current Steam client:
 
@@ -43,6 +44,7 @@ Cvars register on the first engine frame (after `config.cfg` runs), so set them 
 | `fixhop_sensfix` | `1` | Sensitivity `< 0.2` snap fix |
 | `fixhop_beamfix` | `1` | `FixhopBeam` usermsg receiver & retained visualizer |
 | `fixhop_beamcap` | `1` | `+4096` beam pool (turning off takes effect next map) |
+| `fixhop_avatars` | `1` | Request missing scoreboard avatars from Steam |
 | `fixhop_debug` | `0` | In-game `Con_NPrintf` status overlay |
 
 ---
@@ -87,6 +89,12 @@ fixhop hooks a custom `"FixhopBeam"` usermsg through the engine's public `pfnHoo
 - **Retained visualizer (`op 3..8`):** uploaded once over reliable `MSG_ONE` and rendered every frame via `HUD_DrawTransparentTriangles` + `pTriAPI` within the server-chosen radius (e.g. 8192 u ahead and behind) with zero refresh flicker and zero ongoing bandwidth. Clears automatically on `vis_clear`, map change, disconnect, or server switch.
 
 Stock servers never register `FixhopBeam`, so unrelated servers and map beams are completely untouched.
+
+### Scoreboard avatars (`fixhop_avatars`)
+
+Since about 18 Nov 2026 the Steam client no longer caches the persona data of other players on the same server, so the scoreboard only shows avatars of friends ([ValveSoftware/halflife#4043](https://github.com/ValveSoftware/halflife/issues/4043)). `client.dll` reads avatars with `ISteamFriends::GetMediumFriendAvatar` and never calls `RequestUserInformation`, so it relied on that cache.
+
+fixhop swaps the avatar getters in the `SteamFriends017` vtable (the version `client.dll` asks for) for pass-throughs. When Steam answers `0` ("nothing cached") for an individual account, fixhop also calls `RequestUserInformation(user, false)`, at most once per player every 30 seconds; the scoreboard draws the avatar on its next pass. The slot offsets are read from `steam_api.dll`'s flat exports rather than hardcoded, and the fix stays off if anything does not match. Same approach as [NextClient's fix](https://github.com/hostsrc/NextClient/commit/5ae8239edc0e7e4c6e8da1f7ac6c522f3ee4211f). It becomes unnecessary once Valve fixes the client.
 
 ---
 

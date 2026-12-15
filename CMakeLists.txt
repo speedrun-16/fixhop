@@ -100,6 +100,7 @@ add_library(fixhop SHARED
     src/fixes/sensitivity/sensfix.cpp
     src/fixes/beams/beam_msg.cpp
     src/fixes/beams/beam_pool.cpp
+    src/fixes/avatars/avatars.cpp
 )
 set_target_properties(fixhop PROPERTIES PREFIX "")
 
