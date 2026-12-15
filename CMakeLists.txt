@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(fixhop
-    VERSION 1.1.0
+    VERSION 1.2.0
     DESCRIPTION "client side fixes for counter-strike 1.6 speedrunning"
     LANGUAGES CXX
 )
